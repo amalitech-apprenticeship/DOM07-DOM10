@@ -135,3 +135,8 @@ resource "aws_instance" "app_server" {
     Role = "app"
   }
 }
+
+resource "aws_cloudwatch_log_group" "app_server_logs" {
+  name              = "/aws/ec2/app-server"
+  retention_in_days = 7
+}
