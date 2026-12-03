@@ -51,7 +51,7 @@ pipeline {
           stage('Test') {
             steps {
               dir('app') { sh 'npm test' }
-              dir('payment-service') { sh 'npm ci' }
+              dir('payment-service') { sh 'npm test' }
             }
           }
         }
