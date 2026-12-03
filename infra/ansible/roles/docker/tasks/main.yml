@@ -2,7 +2,6 @@
   ansible.builtin.dnf:
     name:
       - docker
-      - docker-compose
       - python3-requests
     state: present
 

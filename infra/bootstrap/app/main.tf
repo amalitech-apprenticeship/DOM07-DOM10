@@ -67,7 +67,7 @@ resource "aws_security_group" "app_sg" {
     from_port   = 9464
     to_port     = 9464
     protocol    = "tcp"
-    cidr_blocks = [data.aws_security_group.monitoring.id]
+    security_groups = [data.aws_security_group.monitoring.id]
   }
 
   ingress {
@@ -75,7 +75,7 @@ resource "aws_security_group" "app_sg" {
     from_port   = 9465
     to_port     = 9465
     protocol    = "tcp"
-    cidr_blocks = [data.aws_security_group.monitoring.id]
+    security_groups = [data.aws_security_group.monitoring.id]
   }
 
   ingress {
@@ -83,7 +83,7 @@ resource "aws_security_group" "app_sg" {
     from_port   = 9100
     to_port     = 9100
     protocol    = "tcp"
-    cidr_blocks = [data.aws_security_group.monitoring.id]
+    security_groups = [data.aws_security_group.monitoring.id]
   }
 
   ingress {
@@ -91,7 +91,7 @@ resource "aws_security_group" "app_sg" {
     from_port   = 8080
     to_port     = 8080
     protocol    = "tcp"
-    cidr_blocks = [data.aws_security_group.monitoring.id]
+    security_groups = [data.aws_security_group.monitoring.id]
   }
 
   egress {

@@ -22,7 +22,7 @@
 - name: Copy Prometheus rules files
   ansible.builtin.copy:
     src: "{{ item.src }}"
-    dest: "{{ monitoring_dir }}/prometheus/rules/{{ item.dest }}"
+    dest: "{{ monitoring_dir }}/prometheus/{{ item.dest }}"
     mode: "0644"
   loop:
     - { src: "prometheus/rules/", dest: "rules" }
