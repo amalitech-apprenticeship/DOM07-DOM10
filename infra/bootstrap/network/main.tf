@@ -56,3 +56,8 @@ resource "aws_route_table_association" "server-subnet-association" {
   subnet_id      = aws_subnet.server-subnet.id
   route_table_id = aws_route_table.this.id
 }
+
+resource "aws_route_table_association" "monitoring-subnet-association" {
+  subnet_id      = aws_subnet.monitoring-subnet.id
+  route_table_id = aws_route_table.this.id
+}

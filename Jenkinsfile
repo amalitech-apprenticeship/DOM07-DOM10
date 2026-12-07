@@ -16,7 +16,8 @@ pipeline {
 
   environment {
     IMAGE          = "amanamalitrain/bookstore"
-    APP_HOST       = '10.0.2.55'
+    PAYMENT_IMAGE  = "amanamalitrain/payment-service"
+    APP_HOST       = '10.0.2.37'
     // look into using the terraform output to get the app host instead of hardcoding it
   }
 
@@ -44,11 +45,13 @@ pipeline {
           stage('Install') {
             steps {
               dir('app') { sh 'npm ci' }
+              dir('payment-service') { sh 'npm ci' }
             }
           }
           stage('Test') {
             steps {
               dir('app') { sh 'npm test' }
+              dir('payment-service') { sh 'npm test' }
             }
           }
         }
@@ -59,6 +62,7 @@ pipeline {
       steps {
         script {
           docker.build("${env.IMAGE}:${env.IMAGE_TAG}", 'app')
+          docker.build("${env.PAYMENT_IMAGE}:${env.IMAGE_TAG}", 'payment-service')
         }
       }
     }
@@ -68,6 +72,7 @@ pipeline {
         script {
           docker.withRegistry('', 'registry_creds') {
             docker.image("${env.IMAGE}:${env.IMAGE_TAG}").push()
+            docker.image("${env.PAYMENT_IMAGE}:${env.IMAGE_TAG}").push()
           }
         }
       }
@@ -76,7 +81,7 @@ pipeline {
     stage('Deploy') {
       steps {
         sshagent(credentials: ['ec2_ssh']) {
-          sh 'ssh -o StrictHostKeyChecking=no ec2-user@"$APP_HOST" "bash -s -- $IMAGE:$IMAGE_TAG" < scripts/deploy.sh'
+          sh 'ssh -o StrictHostKeyChecking=no ec2-user@"$APP_HOST" "bash -s -- $IMAGE:$IMAGE_TAG $PAYMENT_IMAGE:$IMAGE_TAG" < scripts/deploy.sh'
         }
       }
     }
@@ -85,10 +90,10 @@ pipeline {
   post {
     always {
       sh '''
-        docker rmi "$IMAGE:$IMAGE_TAG" "$IMAGE:latest" || true
+        docker rmi "$IMAGE:$IMAGE_TAG" "$PAYMENT_IMAGE:$IMAGE_TAG" || true
         docker image prune -f
       '''
+      cleanWs()
     }
-    cleanWs()
   }
 }
