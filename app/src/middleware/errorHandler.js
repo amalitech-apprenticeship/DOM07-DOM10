@@ -7,7 +7,11 @@
 //    409 when stock runs out inside the order transaction)
 //  - anything else                -> 500, with the stack trace logged.
 //    The client never sees the stack, only "Internal server error".
+//    The exception is also recorded on the current trace span, so Jaeger shows
+//    the stack next to the request (the HTTP instrumentation marks the 500
+//    as an error, but doesn't know about the exception itself).
 
+const { trace } = require('@opentelemetry/api');
 const { logger } = require('../logger');
 
 // "next" is unused, but must stay: Express recognises an error handler by its 4 arguments.
@@ -18,6 +22,8 @@ function errorHandler(err, req, res, next) {
   if (err.status >= 400 && err.status < 500) {
     return res.status(err.status).json({ error: err.message });
   }
+  // No-op when tracing is off (there is no active span then).
+  trace.getActiveSpan()?.recordException(err);
   // pino's "err" key prints type, message and stack as JSON fields.
   logger.error({ err, method: req.method, path: req.path }, 'unexpected error');
   res.status(500).json({ error: 'Internal server error' });

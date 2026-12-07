@@ -9,10 +9,15 @@ services:
       PAYMENT_URL: http://payment-service:4000
       PAYMENT_TIMEOUT_MS: ${PAYMENT_TIMEOUT_MS:-2000}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Tracing: spans go to Jaeger over OTLP/HTTP (the SDK adds /v1/traces).
+      # Remove this line to turn tracing off.
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      OTEL_SERVICE_NAME: bookstore
     volumes:
       - bookstore_data:/app/data
     depends_on:
       - payment-service
+      - jaeger
 
   payment-service:
     build: ./payment-service
@@ -24,9 +29,22 @@ services:
       PAYMENT_DELAY_JITTER_MS: ${PAYMENT_DELAY_JITTER_MS:-0}
       PAYMENT_FAILURE_RATE: ${PAYMENT_FAILURE_RATE:-0}
       LOG_LEVEL: ${LOG_LEVEL:-info}
-    
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      OTEL_SERVICE_NAME: payment-service
+    depends_on:
+      - jaeger
+
+  # Local trace backend (Jaeger v2, all-in-one, in-memory: traces are lost on restart).
+  # UI: http://localhost:16686   API: http://localhost:16686/api/traces?service=bookstore
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    container_name: jaeger
+    ports:
+      - "16686:16686" # UI and query API
+      - "4318:4318"   # OTLP over HTTP (what both services send to)
+
   cAdvisor:
-    image: cAdvisor/cadvisor:latest
+    image: ghcr.io/google/cadvisor:v0.61.1
     container_name: cadvisor
     privileged: true
     ports:

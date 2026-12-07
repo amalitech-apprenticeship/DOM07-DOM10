@@ -560,9 +560,3 @@ input[aria-invalid="true"] { border-color: var(--err); box-shadow: 0 0 0 3px var
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
-
-/* Restock request on sold-out cards (POST /request-books) */
-.request { display: grid; gap: 6px; }
-.request-note { margin: 0; font-size: 0.8rem; }
-.request-note.error { color: var(--err); }
-.request-note.ok { color: var(--accent); }

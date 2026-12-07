@@ -6,13 +6,42 @@
 //
 // createApp({ config, random }): tests pass their own config (e.g.
 // failureRate: 1) and, if needed, a predictable random function.
+//
+// Tracing (when on, see tracing.js): the http/express instrumentation makes the
+// POST /payments span and marks a 500 as an error. On top of that, the payment
+// itself runs in a "payment.process" span, with payment.outcome
+// (approved | failed) and payment.id. Why a span of its own: the server span
+// ENDS when the caller hangs up (e.g. the bookstore times out after 2 s), but
+// the payment carries on and may still be approved at 3 s. payment.process
+// ends when the decision is made, so the trace shows "approved after the
+// caller left" (payment.caller_disconnected = true) instead of hiding it.
+// Inside it:
+//   - an injected delay is a "payment.simulated_delay" span, so a slow trace
+//     shows the delay was deliberate,
+//   - an injected failure adds a "payment.simulated_failure" event and ERROR status.
+// All of these are no-ops when tracing is off.
 
 const crypto = require('node:crypto');
 const express = require('express');
+const { trace, SpanStatusCode } = require('@opentelemetry/api');
 const { loadConfig } = require('./config');
 const { logger, httpLogger } = require('./logger');
 const { createMetrics, requestMetrics } = require('./metrics');
 const { createFaults, sleep } = require('./faults');
+
+const tracer = trace.getTracer('payment-service');
+
+// Waits ms milliseconds inside its own span (only when there IS a delay).
+async function simulatedDelay(ms) {
+  if (ms <= 0) return;
+  await tracer.startActiveSpan('payment.simulated_delay', { attributes: { 'payment.delay_ms': ms } }, async (span) => {
+    try {
+      await sleep(ms);
+    } finally {
+      span.end();
+    }
+  });
+}
 
 function isPositiveInteger(value) {
   return Number.isInteger(value) && value > 0;
@@ -50,23 +79,40 @@ function createApp({ config = loadConfig(), random } = {}) {
       return res.status(400).json({ error: 'quantity must be a positive integer' });
     }
 
-    // The delay applies to failures too: real outages are often slow AND failing.
-    await sleep(faults.delay());
+    const attributes = { 'payment.amount': amount, 'payment.book_id': bookId, 'payment.quantity': quantity };
+    await tracer.startActiveSpan('payment.process', { attributes }, async (span) => {
+      try {
+        // The delay applies to failures too: real outages are often slow AND failing.
+        await simulatedDelay(faults.delay());
+        // True when the caller hung up during the delay (e.g. the bookstore's timeout).
+        span.setAttribute('payment.caller_disconnected', Boolean(req.socket && req.socket.destroyed));
 
-    if (faults.shouldFail()) {
-      // warn, not error: this failure is intentional, there's no bug to trace.
-      // The request line that follows is logged at "error" because it's a 500.
-      logger.warn({ bookId, quantity, amount }, 'simulated payment failure (PAYMENT_FAILURE_RATE)');
-      return res.status(500).json({ error: 'Payment failed (simulated failure)' });
-    }
+        if (faults.shouldFail()) {
+          span.setAttribute('payment.outcome', 'failed');
+          span.addEvent('payment.simulated_failure', { 'payment.failure_rate': config.failureRate });
+          span.setStatus({ code: SpanStatusCode.ERROR, message: 'simulated payment failure' });
+          // warn, not error: this failure is intentional, there's no bug to trace.
+          // The request line that follows is logged at "error" because it's a 500.
+          logger.warn({ bookId, quantity, amount }, 'simulated payment failure (PAYMENT_FAILURE_RATE)');
+          return res.status(500).json({ error: 'Payment failed (simulated failure)' });
+        }
 
-    // Note: if the caller already gave up (e.g. the bookstore timed out during
-    // a PAYMENT_DELAY_MS test), this still approves. That's realistic: a
-    // timeout tells the caller "I don't know", not "it failed". Real systems
-    // handle it with idempotency keys and reconciliation; this fake doesn't.
-    const paymentId = crypto.randomUUID();
-    logger.info({ paymentId, bookId, quantity, amount }, 'payment approved');
-    res.status(201).json({ paymentId, status: 'approved' });
+        // Note: if the caller already gave up (e.g. the bookstore timed out during
+        // a PAYMENT_DELAY_MS test), this still approves. That's realistic: a
+        // timeout tells the caller "I don't know", not "it failed". Real systems
+        // handle it with idempotency keys and reconciliation; this fake doesn't.
+        const paymentId = crypto.randomUUID();
+        span.setAttributes({ 'payment.outcome': 'approved', 'payment.id': paymentId });
+        logger.info({ paymentId, bookId, quantity, amount }, 'payment approved');
+        res.status(201).json({ paymentId, status: 'approved' });
+      } catch (err) {
+        span.recordException(err);
+        span.setStatus({ code: SpanStatusCode.ERROR, message: err.message });
+        throw err; // the error handler below answers 500
+      } finally {
+        span.end();
+      }
+    });
   });
 
   // Unknown routes: JSON 404, like the bookstore.
@@ -80,6 +126,8 @@ function createApp({ config = loadConfig(), random } = {}) {
     if (err.type === 'entity.parse.failed') {
       return res.status(400).json({ error: 'Request body must be valid JSON' });
     }
+    // Puts the stack on the trace too (the 500 alone only sets ERROR status).
+    trace.getActiveSpan()?.recordException(err);
     logger.error({ err, method: req.method, path: req.path }, 'unexpected error');
     res.status(500).json({ error: 'Internal server error' });
   });

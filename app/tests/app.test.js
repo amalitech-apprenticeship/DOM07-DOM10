@@ -8,6 +8,7 @@ const { test, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { createApp } = require('../src/app');
 const { createMetricsApp } = require('../src/metricsApp');
+const { SEED_BOOKS } = require('../src/store');
 const { approvedPaymentClient } = require('./helpers/fakePaymentClient');
 
 // Each test gets a fresh app with its own freshly seeded in-memory database,
@@ -85,8 +86,15 @@ test('GET /books lists books with title, author, price and stock', async () => {
     assert.equal(typeof book.price, 'number');
     assert.equal(typeof book.stock, 'number');
   }
-  assert.equal(books.length, 5);
+  // A fresh database holds exactly the seed books, in id order.
+  assert.deepEqual(books, SEED_BOOKS);
+  assert.equal(books.length, 14);
   assert.ok(books.some((b) => b.stock === 0), 'seed includes a sold-out book');
+  // The original five are unchanged: other tests rely on their ids, prices and stock.
+  assert.deepEqual(
+    books.slice(0, 5).map((b) => [b.id, b.price, b.stock]),
+    [[1, 42.5, 5], [2, 37.99, 3], [3, 29.0, 8], [4, 54.0, 2], [5, 14.25, 0]]
+  );
 });
 
 test('GET /books/:id returns one book', async () => {
@@ -162,16 +170,6 @@ test('POST /orders returns 409 when stock is insufficient', async () => {
   assert.equal(book.stock, 3);
   const orders = await (await fetch(`${baseUrl}/orders`)).json();
   assert.equal(orders.length, 0);
-});
-
-test('POST /request-books always fails with 500 (intentional dummy error)', async () => {
-  const res = await fetch(`${baseUrl}/request-books`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ bookId: 1 }),
-  });
-  assert.equal(res.status, 500);
-  assert.deepEqual(await res.json(), { error: 'Internal server error' });
 });
 
 test('GET /metrics on the main app is a normal JSON 404', async () => {

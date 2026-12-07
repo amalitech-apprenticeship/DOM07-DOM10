@@ -3,19 +3,34 @@
 A tiny, **fake** payment processor for the bookstore (`../app`). It never moves
 money. It approves payments and returns an id, unless you tell it to be slow or
 to fail. That's what it's for: making realistic latency and errors on demand, so
-you can test dashboards, alerts and (later) distributed tracing.
+you can test dashboards, alerts and distributed tracing.
 
 Node 22 + Express. No database. The http metrics and the JSON logs have the same
-format as the bookstore's.
+format as the bookstore's. With tracing on, each payment continues the
+bookstore's trace (see [Tracing](#tracing)).
 
 ## Quick start
 
 ```bash
 npm install
-npm start          # http://localhost:4000, metrics on :9464
+npm start          # node --require ./src/tracing.js src/server.js → http://localhost:4000, metrics on :9464
 npm run dev        # restarts on file changes
 npm test           # Node's built-in test runner, no extra test packages
 ```
+
+Tracing is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set, so none of this needs Jaeger.
+
+Dependencies added for tracing (the others are `express`, `pino`, `pino-http`, `prom-client`):
+
+- `@opentelemetry/api`: used to create the manual spans (`payment.process`, `payment.simulated_delay`). It does nothing when tracing is off.
+- `@opentelemetry/sdk-node`: the OpenTelemetry Node SDK
+- `@opentelemetry/exporter-trace-otlp-http`: sends spans over OTLP/HTTP to `$OTEL_EXPORTER_OTLP_ENDPOINT/v1/traces`
+- `@opentelemetry/instrumentation-http`: server spans, and continues the caller's trace from its `traceparent` header
+- `@opentelemetry/instrumentation-express`: route names / `http.route` (Express 4 and 5)
+- `@opentelemetry/instrumentation-pino`: `trace_id`/`span_id` in every log line
+- dev only: `@opentelemetry/sdk-trace`: in-memory span exporter for `tests/tracing.test.js`
+
+There's no fetch/undici instrumentation here, because this service makes no outgoing calls.
 
 To run it together with the bookstore, use `docker compose up -d --build` from
 the repo root (see `../docker-compose.yml`). If you run both with `npm start`
@@ -69,6 +84,8 @@ These are on the service port (4000). `/metrics` is on the metrics port; see [Me
 | `PAYMENT_DELAY_JITTER_MS` | `0` | Extra **random** delay between 0 and this value, in ms, on top of the fixed delay |
 | `PAYMENT_FAILURE_RATE` | `0` | Fraction of payments (0 to 1) that fail with a 500. `0.1` ≈ 1 in 10, `1` = all |
 | `LOG_LEVEL` | `info` | `silent`, `error`, `warn`, `info`, `debug` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | (unset) | Where to send traces over OTLP/HTTP, e.g. `http://jaeger:4318`. **Unset = tracing off.** |
+| `OTEL_SERVICE_NAME` | `payment-service` | `service.name` on every span |
 
 All fault settings default to "off". The delay also applies to payments that
 fail, since real outages are often slow *and* failing. The settings are logged
@@ -146,12 +163,46 @@ One JSON line per request on stdout, plus one line per approved or simulated-fai
 payment:
 
 ```json
-{"level":"info","time":"2026-11-23T10:00:00.000Z","service":"payment-service","paymentId":"3f2c…","bookId":1,"quantity":2,"amount":85,"msg":"payment approved"}
-{"level":"info","time":"2026-11-23T10:00:00.001Z","service":"payment-service","reqId":1,"method":"POST","route":"/payments","status":201,"durationMs":2,"msg":"request completed"}
+{"level":"info","time":"2026-12-07T03:29:40.042Z","service":"payment-service","trace_id":"cf92d3889f2833e7ee7a177d0ddd32f9","span_id":"f8438c2167aae176","trace_flags":"01","paymentId":"42bbaacf-…","bookId":9,"quantity":1,"amount":89,"msg":"payment approved"}
+{"level":"info","time":"2026-12-07T03:29:40.052Z","service":"payment-service","reqId":1,"trace_id":"cf92d3889f2833e7ee7a177d0ddd32f9","span_id":"6f89d86095517f6b","trace_flags":"01","method":"POST","route":"/payments","status":201,"durationMs":40,"msg":"request completed"}
 ```
 
 5xx request lines are logged at `error`, 4xx at `warn`. Requests to the metrics
-port (Prometheus scrapes) aren't logged.
+port (Prometheus scrapes) aren't logged. With tracing on, `trace_id` is the
+**bookstore's** trace id for that order, so one search in Loki finds both
+services' lines for one order.
+
+## Tracing
+
+Set up in `src/tracing.js`, preloaded with `node --require ./src/tracing.js`
+(npm scripts and Dockerfile). Instrumentation patches modules as they're
+`require()`d, so it has to load before the app. On only when
+`OTEL_EXPORTER_OTLP_ENDPOINT` is set; otherwise nothing is loaded or exported.
+
+- **The trace continues from the bookstore.** The bookstore's `fetch` sends a
+  W3C `traceparent` header. The http instrumentation reads it, so
+  `POST /payments` is a child of the bookstore's call, in the same trace.
+- **`payment.process`** wraps the payment itself: the injected delay, then the
+  decision. It carries `payment.outcome` (`approved` / `failed`), `payment.id`,
+  and `payment.caller_disconnected`. A simulated failure sets ERROR status and
+  adds a `payment.simulated_failure` event. The 500 also makes the server span ERROR.
+- **`payment.simulated_delay`** shows an injected delay, so a slow trace is
+  clearly marked as deliberate.
+- **When the caller gives up** (bookstore timeout), the server span ends at
+  that moment with `http.response.status_code=499`, matching the metrics and
+  logs. But `payment.process` keeps going and ends when the payment is
+  actually approved. With `PAYMENT_DELAY_MS=3000` you see the server span end
+  at ~2 s and `payment.process` end at ~3 s with `payment.outcome=approved`
+  and `payment.caller_disconnected=true`: charged after the bookstore already
+  returned 504.
+- **Not traced:** the metrics port and `GET /health` (scrapes and health
+  checks would flood Jaeger), and `fs`/`dns`/`net` (noise).
+- **Shutdown:** on SIGTERM/SIGINT the last spans are flushed (max 3 s) before exit.
+
+For deploy, set `OTEL_EXPORTER_OTLP_ENDPOINT=http://<monitoring-server-private-ip>:4318`
+on this container too. The network and security group needs are in
+[`../app/README.md`](../app/README.md#what-the-pipeline-and-deploy-will-need)
+(item 7: monitoring server inbound TCP 4318 from the app server's security group).
 
 At startup it logs one line per listener (`app listening on 4000` with the
 fault settings, and `metrics listening on 9464`). If either can't start, it
@@ -161,8 +212,9 @@ logs a `fatal` line and exits with code 1.
 
 ```
 src/
-  server.js   entry point: reads config, starts BOTH listeners, graceful shutdown
-  app.js      createApp({ config, random }): routes, 404 and error handling
+  tracing.js  OpenTelemetry setup, preloaded with --require; off unless OTEL_EXPORTER_OTLP_ENDPOINT is set
+  server.js   entry point: reads config, starts BOTH listeners, graceful shutdown (flushes traces)
+  app.js      createApp({ config, random }): routes, 404 and error handling, payment.process span
   metricsApp.js  createMetricsApp(registry): the metrics-only app (GET /metrics, else 404)
   config.js   env vars -> config (PORT, METRICS_PORT, PAYMENT_*, LOG_LEVEL)
   faults.js   the delay / failure decisions (fault injection)
@@ -170,6 +222,7 @@ src/
   logger.js   pino logger + per-request JSON logging (pino-http)
 tests/
   payments.test.js
+  tracing.test.js   in-memory span exporter: traceparent continued, failure/timeout spans, /health not traced
 ```
 
 ## Docker

@@ -27,7 +27,6 @@ const { errorHandler } = require('./middleware/errorHandler');
 const { healthRoutes } = require('./routes/health');
 const { bookRoutes } = require('./routes/books');
 const { orderRoutes } = require('./routes/orders');
-const { testingRoutes } = require('./routes/testing');
 
 function createApp({ store = createStore(), paymentClient, config = loadConfig() } = {}) {
   const metrics = createMetrics();
@@ -60,7 +59,6 @@ function createApp({ store = createStore(), paymentClient, config = loadConfig()
   app.use(healthRoutes());
   app.use(bookRoutes({ store }));
   app.use(orderRoutes({ store, paymentClient }));
-  app.use(testingRoutes()); // TEST ROUTE: POST /request-books always fails (500). Remove after testing alerts.
 
   app.use(notFound);
   app.use(errorHandler);

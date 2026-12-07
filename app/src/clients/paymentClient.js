@@ -10,8 +10,19 @@
 // The route turns those into 502 / 503 / 504. Keeping the HTTP details here
 // means the route only has to know about outcomes.
 //
-// Why built-in fetch (no axios): Node 22 has it, and OpenTelemetry can
-// instrument it later to propagate trace context to the payment service.
+// Why built-in fetch (no axios): Node 22 has it, and OpenTelemetry's undici
+// instrumentation (see tracing.js) traces it and sends the W3C traceparent
+// header, so the payment service continues the same trace.
+//
+// Tracing: charge() runs inside a "payment.charge" span, and the fetch's own
+// CLIENT span is its child. The span carries payment.outcome (the same values
+// as the metric's outcome label) and is marked ERROR for anything other than
+// "approved". A timeout shows up as this span ending at PAYMENT_TIMEOUT_MS
+// while the payment service's span in the same trace may end later.
+
+const { trace, SpanStatusCode } = require('@opentelemetry/api');
+
+const tracer = trace.getTracer('bookstore.payment-client');
 
 class PaymentError extends Error {
   constructor(outcome, message, cause) {
@@ -56,27 +67,41 @@ function createPaymentClient({ baseUrl, timeoutMs, metrics, logger }) {
   }
 
   async function charge(payment) {
-    const endTimer = metrics.paymentClientDuration.startTimer();
-    const started = performance.now();
-    try {
-      const result = await send(payment);
-      endTimer({ outcome: 'approved' });
-      logger.info(
-        { outcome: 'approved', durationMs: Math.round(performance.now() - started), paymentId: result.paymentId, ...payment },
-        'payment call'
-      );
-      return result;
-    } catch (err) {
-      const outcome = err instanceof PaymentError ? err.outcome : 'error';
-      endTimer({ outcome });
-      // warn, not error: the bookstore handles this on purpose (502/503/504),
-      // so no stack trace is needed, just what happened and how long it took.
-      logger.warn(
-        { outcome, durationMs: Math.round(performance.now() - started), reason: err.message, ...payment },
-        'payment call'
-      );
-      throw err;
-    }
+    // startActiveSpan makes this span the parent of the fetch span created inside send().
+    return tracer.startActiveSpan('payment.charge', async (span) => {
+      span.setAttributes({
+        'payment.amount': payment.amount,
+        'bookstore.book_id': payment.bookId,
+        'bookstore.quantity': payment.quantity,
+      });
+      const endTimer = metrics.paymentClientDuration.startTimer();
+      const started = performance.now();
+      try {
+        const result = await send(payment);
+        endTimer({ outcome: 'approved' });
+        span.setAttributes({ 'payment.outcome': 'approved', 'payment.id': result.paymentId });
+        logger.info(
+          { outcome: 'approved', durationMs: Math.round(performance.now() - started), paymentId: result.paymentId, ...payment },
+          'payment call'
+        );
+        return result;
+      } catch (err) {
+        const outcome = err instanceof PaymentError ? err.outcome : 'error';
+        endTimer({ outcome });
+        span.setAttribute('payment.outcome', outcome);
+        span.recordException(err);
+        span.setStatus({ code: SpanStatusCode.ERROR, message: err.message });
+        // warn, not error: the bookstore handles this on purpose (502/503/504),
+        // so no stack trace is needed, just what happened and how long it took.
+        logger.warn(
+          { outcome, durationMs: Math.round(performance.now() - started), reason: err.message, ...payment },
+          'payment call'
+        );
+        throw err;
+      } finally {
+        span.end();
+      }
+    });
   }
 
   return { charge };

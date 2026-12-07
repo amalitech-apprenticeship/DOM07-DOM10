@@ -19,4 +19,6 @@ EXPOSE 4000
 # Metrics-only port: serves GET /metrics and nothing else (METRICS_PORT).
 # Publish it so that only the monitoring server can reach it (security group).
 EXPOSE 9464
-CMD ["node", "src/server.js"]
+# --require loads src/tracing.js BEFORE the app, so its instrumentation can patch
+# http/express/pino as they load. Tracing is off unless OTEL_EXPORTER_OTLP_ENDPOINT is set.
+CMD ["node", "--require", "./src/tracing.js", "src/server.js"]

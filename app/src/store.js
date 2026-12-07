@@ -1,10 +1,18 @@
 // SQLite data store. This is the only module that touches the database.
 // Route handlers use: listBooks, findBook, createOrder, listOrders, findOrder.
+//
+// Tracing: each of those five methods runs inside a span (see dbSpan below),
+// so a trace shows how long the database took and which call failed.
+// better-sqlite3 has no OpenTelemetry instrumentation, so the spans are made
+// by hand here. With tracing off, @opentelemetry/api is a no-op.
 
 const fs = require('node:fs');
 const path = require('node:path');
 const Database = require('better-sqlite3');
+const { trace, SpanKind, SpanStatusCode } = require('@opentelemetry/api');
 const { loadConfig } = require('./config');
+
+const tracer = trace.getTracer('bookstore.store');
 
 const SEED_BOOKS = [
   { id: 1, title: 'The Pragmatic Programmer', author: 'Andrew Hunt & David Thomas', price: 42.5, stock: 5 },
@@ -12,6 +20,17 @@ const SEED_BOOKS = [
   { id: 3, title: 'Eloquent JavaScript', author: 'Marijn Haverbeke', price: 29.0, stock: 8 },
   { id: 4, title: 'Designing Data-Intensive Applications', author: 'Martin Kleppmann', price: 54.0, stock: 2 },
   { id: 5, title: 'Things Fall Apart', author: 'Chinua Achebe', price: 14.25, stock: 0 },
+  // Added later, so the shop can take 50-100 orders between restocks.
+  // Ids 1-5 above must not change: tests rely on them (id 5 is the sold-out book).
+  { id: 6, title: 'Refactoring', author: 'Martin Fowler', price: 47.99, stock: 8 },
+  { id: 7, title: 'The Mythical Man-Month', author: 'Frederick P. Brooks Jr.', price: 32.5, stock: 6 },
+  { id: 8, title: 'Code Complete', author: 'Steve McConnell', price: 44.95, stock: 7 },
+  { id: 9, title: 'Introduction to Algorithms', author: 'Thomas H. Cormen et al.', price: 89.0, stock: 5 },
+  { id: 10, title: 'Site Reliability Engineering', author: 'Betsy Beyer et al.', price: 39.99, stock: 6 },
+  { id: 11, title: 'Half of a Yellow Sun', author: 'Chimamanda Ngozi Adichie', price: 16.99, stock: 9 },
+  { id: 12, title: 'One Hundred Years of Solitude', author: 'Gabriel García Márquez', price: 18.0, stock: 7 },
+  { id: 13, title: 'Nineteen Eighty-Four', author: 'George Orwell', price: 12.99, stock: 10 },
+  { id: 14, title: 'Pride and Prejudice', author: 'Jane Austen', price: 9.99, stock: 8 },
 ];
 
 const SCHEMA = `
@@ -45,13 +64,45 @@ function openDatabase(dbPath) {
   return db;
 }
 
-function seedIfEmpty(db) {
-  const { count } = db.prepare('SELECT COUNT(*) AS count FROM books').get();
-  if (count > 0) return;
+// Runs on every start. Inserts each seed book whose id is MISSING, and nothing else.
+// Why not "only seed an empty database" (as before): a database on an existing
+// Docker volume already has books 1-5, so new seed books would never appear.
+// Why INSERT OR IGNORE: an existing book is left exactly as it is. Its stock
+// and price may have changed since seeding (orders lower the stock), and
+// re-seeding must never undo that. Orders are never touched.
+function seedMissingBooks(db) {
   const insert = db.prepare(
-    'INSERT INTO books (id, title, author, price, stock) VALUES (@id, @title, @author, @price, @stock)'
+    'INSERT OR IGNORE INTO books (id, title, author, price, stock) VALUES (@id, @title, @author, @price, @stock)'
   );
   db.transaction(() => SEED_BOOKS.forEach((book) => insert.run(book)))();
+}
+
+// Runs fn(span) inside a span named after the store method, e.g. "store.findBook".
+// CLIENT kind and the db.* attributes follow OpenTelemetry's database
+// conventions, so Jaeger and Grafana show these as database calls.
+// On an exception (e.g. the 409 when stock runs out in createOrder) the span
+// records it and gets ERROR status; the error is then re-thrown unchanged.
+function dbSpan(operation, collection, fn) {
+  const span = tracer.startSpan(`store.${operation}`, {
+    kind: SpanKind.CLIENT,
+    attributes: {
+      'db.system': 'sqlite', // older convention name, still used by many tools
+      'db.system.name': 'sqlite', // current convention name
+      'db.operation.name': operation,
+      'db.collection.name': collection,
+    },
+  });
+  try {
+    const result = fn(span);
+    if (Array.isArray(result)) span.setAttribute('db.response.returned_rows', result.length);
+    return result;
+  } catch (err) {
+    span.recordException(err);
+    span.setStatus({ code: SpanStatusCode.ERROR, message: err.message });
+    throw err;
+  } finally {
+    span.end();
+  }
 }
 
 // Map an orders row (snake_case) to the API shape (camelCase).
@@ -73,7 +124,7 @@ function isId(value) {
 
 function createStore({ dbPath = loadConfig().dbPath } = {}) {
   const db = openDatabase(dbPath);
-  seedIfEmpty(db);
+  seedMissingBooks(db);
 
   const stmt = {
     listBooks: db.prepare('SELECT id, title, author, price, stock FROM books ORDER BY id'),
@@ -111,24 +162,30 @@ function createStore({ dbPath = loadConfig().dbPath } = {}) {
 
   return {
     listBooks() {
-      return stmt.listBooks.all();
+      return dbSpan('listBooks', 'books', () => stmt.listBooks.all());
     },
 
     findBook(id) {
-      return isId(id) ? stmt.findBook.get(id) : undefined;
+      return dbSpan('findBook', 'books', () => (isId(id) ? stmt.findBook.get(id) : undefined));
     },
 
     // Assumes input is already validated by the route.
+    // One span for the whole transaction (stock update + order insert).
     createOrder(book, quantity) {
-      return placeOrder(book, quantity);
+      return dbSpan('createOrder', 'orders', (span) => {
+        span.setAttributes({ 'bookstore.book_id': book.id, 'bookstore.quantity': quantity });
+        const order = placeOrder(book, quantity);
+        span.setAttribute('bookstore.order_id', order.id);
+        return order;
+      });
     },
 
     listOrders() {
-      return stmt.listOrders.all().map(toOrder);
+      return dbSpan('listOrders', 'orders', () => stmt.listOrders.all().map(toOrder));
     },
 
     findOrder(id) {
-      return isId(id) ? toOrder(stmt.findOrder.get(id)) : undefined;
+      return dbSpan('findOrder', 'orders', () => (isId(id) ? toOrder(stmt.findOrder.get(id)) : undefined));
     },
 
     close() {
@@ -137,4 +194,4 @@ function createStore({ dbPath = loadConfig().dbPath } = {}) {
   };
 }
 
-module.exports = { createStore };
+module.exports = { createStore, SEED_BOOKS };

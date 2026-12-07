@@ -6,6 +6,11 @@
 //   METRICS_PORT  (9464) GET /metrics only, for Prometheus (see metricsApp.js)
 //
 // Both share ONE metrics registry, so the metrics port reports the service's requests.
+//
+// Tracing is started by tracing.js, which must be preloaded:
+//   node --require ./src/tracing.js src/server.js   (npm start and the Dockerfile do this)
+// The require below only gets shutdownTracing() from that same, already-loaded module.
+const { shutdownTracing } = require('./tracing');
 const http = require('node:http');
 const { createApp } = require('./app');
 const { createMetricsApp } = require('./metricsApp');
@@ -41,8 +46,18 @@ const appServer = listen('app', http.createServer(app), config.port, undefined, 
 // that listens on all interfaces. Who may reach it is decided by the security group.
 const metricsServer = listen('metrics', http.createServer(metricsApp), config.metricsPort, '0.0.0.0');
 
+// Sends the spans still waiting in the batch, so the last requests before a
+// stop or crash aren't lost. Never throws: a failed flush is logged and we exit anyway.
+async function flushTraces() {
+  try {
+    await shutdownTracing();
+  } catch (err) {
+    logger.warn({ err }, 'could not flush traces on shutdown');
+  }
+}
+
 // docker stop sends SIGTERM: stop accepting requests on both listeners, let
-// in-flight ones finish, then exit.
+// in-flight ones finish, flush their traces, then exit.
 function closeServer(server) {
   return new Promise((resolve) => server.close(() => resolve()));
 }
@@ -52,6 +67,7 @@ async function shutdown(signal) {
   shuttingDown = true;
   logger.info({ signal }, 'shutting down');
   await Promise.all([closeServer(appServer), closeServer(metricsServer)]);
+  await flushTraces();
   process.exit(0);
 }
 process.on('SIGINT', shutdown);
@@ -59,5 +75,5 @@ process.on('SIGTERM', shutdown);
 
 process.on('uncaughtException', (err) => {
   logger.fatal({ err }, 'uncaught exception');
-  process.exit(1);
+  flushTraces().finally(() => process.exit(1));
 });
