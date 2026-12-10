@@ -30,12 +30,12 @@ resource "aws_subnet" "jenkins-subnet" {
   }
 }
 
-resource "aws_subnet" "server-subnet" {
+resource "aws_subnet" "app-subnet" {
   vpc_id     = aws_vpc.this.id
   cidr_block = "10.0.2.0/24"
 
   tags = {
-    Name = "server-subnet"
+    Name = "app-subnet"
   }
 }
 
@@ -52,8 +52,8 @@ resource "aws_route_table_association" "jenkins-subnet-association" {
   route_table_id = aws_route_table.this.id
 }
 
-resource "aws_route_table_association" "server-subnet-association" {
-  subnet_id      = aws_subnet.server-subnet.id
+resource "aws_route_table_association" "app-subnet-association" {
+  subnet_id      = aws_subnet.app-subnet.id
   route_table_id = aws_route_table.this.id
 }
 

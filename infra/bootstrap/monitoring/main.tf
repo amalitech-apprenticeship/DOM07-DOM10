@@ -23,6 +23,15 @@ data "aws_subnet" "monitoring-subnet" {
   }
 }
 
+data "aws_subnet" "app-subnet" {
+  vpc_id = data.aws_vpc.this.id
+
+  filter {
+    name   = "tag:Name"
+    values = ["app-subnet"]
+  }
+}
+
 
 resource "aws_security_group" "monitoring_sg" {
   name        = "monitoring-sg"
@@ -48,6 +57,20 @@ resource "aws_security_group" "monitoring_sg" {
     to_port     = 9090
     protocol    = "tcp"
     cidr_blocks = [var.my_ip]
+  }
+
+  ingress {
+    from_port   = 4318
+    to_port     = 4318
+    protocol    = "tcp"
+    cidr_blocks = [data.aws_subnet.app-subnet.cidr_block]
+  }
+
+  ingress {
+    from_port   = 3100
+    to_port     = 3100
+    protocol    = "tcp"
+    cidr_blocks = [data.aws_subnet.app-subnet.cidr_block]
   }
 
   egress {

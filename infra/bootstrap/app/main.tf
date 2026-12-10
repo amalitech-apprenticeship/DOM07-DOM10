@@ -14,12 +14,12 @@ data "aws_vpc" "this" {
   }
 }
 
-data "aws_subnet" "server-subnet" {
+data "aws_subnet" "app-subnet" {
   vpc_id = data.aws_vpc.this.id
 
   filter {
     name   = "tag:Name"
-    values = ["server-subnet"]
+    values = ["app-subnet"]
   }
 }
 
@@ -102,13 +102,13 @@ resource "aws_security_group" "app_sg" {
     cidr_blocks = ["0.0.0.0/0"]
   }
 
-  tags = { Name = "server-sg" }
+  tags = { Name = "app-sg" }
 }
 
 resource "aws_instance" "app_server" {
   ami                         = data.aws_ami.al2023.id
   instance_type               = "t3.micro"
-  subnet_id                   = data.aws_subnet.server-subnet.id
+  subnet_id                   = data.aws_subnet.app-subnet.id
   vpc_security_group_ids      = [aws_security_group.app_sg.id]
   associate_public_ip_address = true
   key_name                    = aws_key_pair.app_deploy.key_name

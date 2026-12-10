@@ -6,6 +6,6 @@ output "jenkins-subnet-id" {
   value = aws_subnet.jenkins-subnet.id
 }
 
-output "server-subnet-id" {
-  value = aws_subnet.server-subnet.id
+output "app-subnet-id" {
+  value = aws_subnet.app-subnet.id
 }
