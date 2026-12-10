@@ -46,6 +46,7 @@ resource "aws_security_group" "monitoring_sg" {
   }
 
   ingress {
+    description = "Grafana Dashboard Port"
     from_port   = 3000
     to_port     = 3000
     protocol    = "tcp"
@@ -53,6 +54,7 @@ resource "aws_security_group" "monitoring_sg" {
   }
 
   ingress {
+    description = "Prometheus Port"
     from_port   = 9090
     to_port     = 9090
     protocol    = "tcp"
@@ -60,6 +62,7 @@ resource "aws_security_group" "monitoring_sg" {
   }
 
   ingress {
+    description = "Jaeger Port"
     from_port   = 4318
     to_port     = 4318
     protocol    = "tcp"
@@ -67,6 +70,7 @@ resource "aws_security_group" "monitoring_sg" {
   }
 
   ingress {
+    description = "Loki Port"
     from_port   = 3100
     to_port     = 3100
     protocol    = "tcp"
