@@ -15,6 +15,27 @@ services:
       - --storage.tsdb.path=/prometheus
       - --web.enable-lifecycle
       - --storage.tsdb.retention.time={{ monitoring_prometheus_retention }}
+  
+  loki:
+    image: {{ monitoring_loki_image }}
+    container_name: loki
+    restart: unless-stopped
+    ports:
+      - "{{ monitoring_loki_port }}:3100"
+    volumes:
+      - loki_data:/loki
+      - {{ monitoring_dir }}/loki/loki-config.yaml:/etc/loki/local-config.yaml:ro
+    command:
+      - -config.file=/etc/loki/local-config.yaml
+  
+  jaeger:
+    image: {{ monitoring_jaeger_image }}
+    container_name: jaeger
+    restart: unless-stopped
+    ports:
+      - "{{ monitoring_jaeger_ui_port }}:16686"
+      - "{{ monitoring_jaeger_otlp_port }}:4318"
+
   grafana:
     image: {{ monitoring_grafana_image }}
     container_name: grafana
@@ -30,7 +51,10 @@ services:
       - {{ monitoring_dir }}/grafana/dashboards:/etc/grafana/dashboards:ro
     depends_on:
       - prometheus
+      - loki
+      - jaeger
 
 volumes:
   prometheus_data:
   grafana_data:
+  loki_data:

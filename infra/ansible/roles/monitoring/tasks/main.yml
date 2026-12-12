@@ -8,6 +8,14 @@
     - "{{ monitoring_dir }}/prometheus"
     - "{{ monitoring_dir }}/prometheus/rules"
     - "{{ monitoring_dir }}/grafana/provisioning"
+    - "{{ monitoring_dir }}/loki"
+
+- name: Copy the Loki config file
+  ansible.builtin.copy:
+    src: "loki/loki-config.yaml"
+    dest: "{{ monitoring_dir }}/loki/loki-config.yaml"
+    mode: "0644"
+  notify: Restart Loki
 
 - name: Copy grafana dashboard and provisioning files
   ansible.builtin.copy:
