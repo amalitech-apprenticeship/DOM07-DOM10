@@ -6,3 +6,4 @@
     - docker
     - node_exporter
     - cadvisor
+    - alloy

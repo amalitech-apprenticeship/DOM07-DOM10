@@ -1,0 +1,6 @@
+- name: Restart Alloy
+  community.docker.docker_container:
+    name: alloy
+    image: "{{ alloy_image }}"
+    state: started
+    restart: true

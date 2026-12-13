@@ -1,0 +1,35 @@
+- name: Create the Alloy folder
+  ansible.builtin.file:
+    path: "{{ alloy_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Write the Alloy config
+  ansible.builtin.template:
+    src: config.alloy.j2
+    dest: "{{ alloy_dir }}/config.alloy"
+    mode: "0644"
+  notify: Restart Alloy
+
+- name: Look up the docker group's ID (so Alloy may read the Docker socket)
+  ansible.builtin.getent:
+    database: group
+    key: docker
+
+- name: Run Alloy
+  community.docker.docker_container:
+    name: alloy
+    image: "{{ alloy_image }}"
+    state: started
+    restart_policy: unless-stopped
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    groups:
+      - "{{ ansible_facts.getent_group.docker[1] }}"
+    volumes:
+      - "{{ alloy_dir }}/config.alloy:/etc/alloy/config.alloy:ro"
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - alloy_data:/var/lib/alloy/data

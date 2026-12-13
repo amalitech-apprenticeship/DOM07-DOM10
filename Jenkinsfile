@@ -17,7 +17,8 @@ pipeline {
   environment {
     IMAGE          = "amanamalitrain/bookstore"
     PAYMENT_IMAGE  = "amanamalitrain/payment-service"
-    APP_HOST       = '10.0.2.37'
+    APP_HOST       = '10.0.2.X'
+    MONITORING_HOST = '10.0.3.X'
     // look into using the terraform output to get the app host instead of hardcoding it
   }
 

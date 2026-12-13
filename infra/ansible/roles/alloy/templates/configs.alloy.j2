@@ -1,0 +1,32 @@
+discovery.docker "containers" {
+    host = "unix:///var/run/docker.sock"
+}
+
+discovery.relable "apps" {
+    target = dicovery.docker.containers.targets
+    rule {
+        source_labels = ["__meta_docker_container_name"]
+        regex = "/(.*)"
+        target_label = "container"
+    }
+    rule {
+        source_labels = ["container"]
+        regex         = "bookstore|payment-service"
+        action        = "keep"
+    }
+    rule {
+        target_label = "stack"
+        replacement  = "bookstore"
+    }
+
+loki.source.docker "apps" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.apps.output
+  forward_to = [loki.write.monitoring.receiver]
+}
+
+loki.write "monitoring" {
+  endpoint {
+    url = "http://{{ hostvars[groups['monitoring'][0]]['private_ip_address'] }}:{{ monitoring_loki_port | default(3100) }}/loki/api/v1/push"
+  }
+}
