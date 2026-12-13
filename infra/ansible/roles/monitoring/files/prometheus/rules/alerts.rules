@@ -13,3 +13,15 @@ groups:
         annotations:
           summary: "High 5xx error rate on {{ $labels.job }}"
           description: "{{ $value | humanizePercentage }} of requests failed over the last 5 minutes."
+      
+        - alert: HighLatency
+          expr: |
+            histogram_quantile(0.95,
+              sum by (le, job) (rate(http_request_duration_seconds_bucket[5m]))
+            ) > 0.3
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Slow requests on {{ $labels.job }}"
+            description: "p95 latency is {{ $value | humanizeDuration }} (limit 300 ms) for 10 minutes."
