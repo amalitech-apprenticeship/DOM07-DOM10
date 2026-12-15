@@ -17,8 +17,8 @@ pipeline {
   environment {
     IMAGE          = "amanamalitrain/bookstore"
     PAYMENT_IMAGE  = "amanamalitrain/payment-service"
-    APP_HOST       = '10.0.2.X'
-    MONITORING_HOST = '10.0.3.X'
+    APP_HOST       = '10.0.2.162'
+    MONITORING_HOST = '10.0.3.107'
     // look into using the terraform output to get the app host instead of hardcoding it
   }
 
@@ -82,7 +82,7 @@ pipeline {
     stage('Deploy') {
       steps {
         sshagent(credentials: ['ec2_ssh']) {
-          sh 'ssh -o StrictHostKeyChecking=no ec2-user@"$APP_HOST" "bash -s -- $IMAGE:$IMAGE_TAG $PAYMENT_IMAGE:$IMAGE_TAG" < scripts/deploy.sh'
+          sh 'ssh -o StrictHostKeyChecking=no ec2-user@"$APP_HOST" "bash -s -- $IMAGE:$IMAGE_TAG $PAYMENT_IMAGE:$IMAGE_TAG http://$MONITORING_HOST:4318" < scripts/deploy.sh'
         }
       }
     }

@@ -9,5 +9,5 @@ monitoring_grafana_admin_user: admin
 monitoring_jaeger_image: jaegertracing/jaeger:2.20.0 # breaking with grafana when higher than this
 monitoring_jaeger_ui_port: 16686
 monitoring_jaeger_otlp_port: 4318
-monitoring_loki_image: grafana/loki:v3.7.11
+monitoring_loki_image: grafana/loki:3.7.11
 monitoring_loki_port: 3100
